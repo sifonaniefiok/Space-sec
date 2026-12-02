@@ -1,0 +1,4 @@
+venv/
+ephemeris_guard/target/
+*.gz
+_pycache_/
