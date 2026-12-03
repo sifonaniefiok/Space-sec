@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build; binaries are attached to its release (created if missing)
+        required: true
+        default: v0.1.0
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, ext: "" }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: ".exe" }
+          - { os: macos-latest, target: aarch64-apple-darwin, ext: "" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tag must match Cargo.toml version
+        shell: bash
+        run: |
+          crate="$(sed -n 's/^version = "\(.*\)"/\1/p' ephemeris_guard/Cargo.toml | head -1)"
+          test "v$crate" = "$TAG" || { echo "Tag $TAG != Cargo version v$crate"; exit 1; }
+      - name: Test
+        working-directory: ephemeris_guard
+        run: cargo test --locked
+      - name: Build release binary
+        working-directory: ephemeris_guard
+        run: cargo build --release --locked
+      - name: Package
+        shell: bash
+        run: |
+          name="ephemeris_guard-${TAG}-${{ matrix.target }}"
+          mkdir -p "$name/examples"
+          cp "ephemeris_guard/target/release/ephemeris_guard${{ matrix.ext }}" "$name/"
+          cp README.md CHANGELOG.md "$name/"
+          cp ephemeris_guard/tests/fixtures/synthetic_nav.rnx "$name/examples/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$name.zip" "$name" > /dev/null
+            echo "ASSET=$name.zip" >> "$GITHUB_ENV"
+          else
+            tar czf "$name.tar.gz" "$name"
+            echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release notes from CHANGELOG
+        run: |
+          version="${TAG#v}"
+          awk -v v="$version" '/^## \[/ { p = index($0, "[" v "]") > 0; next } p' CHANGELOG.md > changes.md
+          test -s changes.md || { echo "No CHANGELOG section for $version"; exit 1; }
+          cat .github/release-header.md changes.md > notes.md
+      - name: Publish (attach to the existing release, or create it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists: attaching binaries and checksums, leaving title and notes unchanged."
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "$TAG: GNSS spoofing detector & signed-ephemeris verifier" \
+              --notes-file notes.md --verify-tag
+          fi
