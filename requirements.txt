@@ -1,0 +1,5 @@
+numpy>=1.24
+skyfield>=1.46
+# only needed for rinex_monitor.py on real files:
+xarray>=2023.1
+georinex>=1.16
