@@ -5,5 +5,5 @@ edition = "2021"
 
 [dependencies]
 sha2 = "0.10"
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 rand = "0.10"
