@@ -1,4 +1,22 @@
+# Python
 venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Rust
 ephemeris_guard/target/
+
+# Downloaded / generated data (reproducible: see docs/real-data-validation.md)
 *.gz
-_pycache_/
+*.Z
+*.rnx
+*.crx
+*.tle
+gps_baseline.json
+gps_baseline_selftest.json
+
+# Keep the synthetic CI fixture
+!ephemeris_guard/tests/fixtures/synthetic_nav.rnx
