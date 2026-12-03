@@ -3,6 +3,15 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build; binaries are attached to its release (created if missing)
+        required: true
+        default: v0.1.0
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -20,12 +29,14 @@ jobs:
           - { os: macos-latest, target: aarch64-apple-darwin, ext: "" }
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Tag must match Cargo.toml version
         shell: bash
         run: |
           crate="$(sed -n 's/^version = "\(.*\)"/\1/p' ephemeris_guard/Cargo.toml | head -1)"
-          test "v$crate" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME != Cargo version v$crate"; exit 1; }
+          test "v$crate" = "$TAG" || { echo "Tag $TAG != Cargo version v$crate"; exit 1; }
       - name: Test
         working-directory: ephemeris_guard
         run: cargo test --locked
@@ -35,7 +46,7 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          name="ephemeris_guard-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="ephemeris_guard-${TAG}-${{ matrix.target }}"
           mkdir -p "$name/examples"
           cp "ephemeris_guard/target/release/ephemeris_guard${{ matrix.ext }}" "$name/"
           cp README.md CHANGELOG.md "$name/"
@@ -61,6 +72,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -70,14 +83,19 @@ jobs:
         run: sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Release notes from CHANGELOG
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           awk -v v="$version" '/^## \[/ { p = index($0, "[" v "]") > 0; next } p' CHANGELOG.md > changes.md
           test -s changes.md || { echo "No CHANGELOG section for $version"; exit 1; }
           cat .github/release-header.md changes.md > notes.md
-      - name: Publish
+      - name: Publish (attach to the existing release, or create it)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --title "$GITHUB_REF_NAME: GNSS spoofing detector & signed-ephemeris verifier" \
-            --notes-file notes.md --verify-tag
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists: attaching binaries and checksums, leaving title and notes unchanged."
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "$TAG: GNSS spoofing detector & signed-ephemeris verifier" \
+              --notes-file notes.md --verify-tag
+          fi
