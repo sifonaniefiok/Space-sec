@@ -1,4 +1,4 @@
-numpy>=1.24
+numpy>=2.5.5
 skyfield>=1.46
 # only needed for rinex_monitor.py on real files:
 xarray>=2023.1
